@@ -1005,9 +1005,9 @@ def eddysed(t_top, p_top,t_mid, p_mid, condensibles, gas_mw, gas_mmr, rho_p, mw_
                     #we just need to overwrite
                     #q_below from this output for the next routine
                     _, _, _, _, _, q_below[i], _, _ = layer(
-                        igas, [rho_p[i]], t_layer_virtual, p_layer_virtual, t_bot,t_base,
+                        [igas], [rho_p[i]], t_layer_virtual, p_layer_virtual, t_bot,t_base,
                         p_bot, p_base, kz[-1], mixl[-1], gravity, mw_atmos, [gas_mw[i]],
-                        [q_below[i]], supsat, cfrac, fsed_in[i], b, eps, z_bot, z_base, z_alpha,
+                        [q_below[i]], supsat, cfrac, [fsed_in[i]], b, eps, z_bot, z_base, z_alpha,
                         z_min, param, sig, mh, rmin, nrad, radius, d_molecule, eps_k, c_p_factor,
                         og_vfall, z_cld, aggregates, Df, N_mon, r_mon, k0, dist, gamma_A, mixed
                     )
@@ -1200,7 +1200,7 @@ def layer(gas_name,rho_p, t_layer, p_layer, t_top, t_bot, p_top, p_bot, kz, mixl
 
     # define pysical parameters
     r_atmos = RGAS / mw_atmos  # specific gas constant for atmosphere (erg/K/g)
-    r_cloud = RGAS / gas_mw  # specific gas constant for cloud (erg/K/g)
+    r_cloud = RGAS / np.asarray(gas_mw)  # specific gas constant for cloud (erg/K/g)
     dp_layer = p_bot - p_top  # pressure thickness of layer
     dlnp = np.log(p_bot / p_top)  # log pressure thickness
     dtdlnp = (t_top - t_bot) / dlnp  # temperature gradient
@@ -1259,6 +1259,9 @@ def layer(gas_name,rho_p, t_layer, p_layer, t_top, t_bot, p_top, p_bot, kz, mixl
                 z_bot_sub, z_sub, z_alpha, z_min, sig, mh, rmin, nrad, radius,
                 aggregates, Df, N_mon, r_mon, k0, dist, gamma_A, mixed, og_vfall, z_cld
             )
+
+            # ensure correct data type
+            rho_p_out = np.asarray(rho_p_out)
 
             # vertical sums
             qc_layer = qc_layer + qc_sub * dp_sub / gravity
@@ -1560,6 +1563,7 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
     else:
         # if not mixed, use homogenous values
         _rho_p = rho_p
+
 
     # ===================================================================================
     # Calculate the radius of cloud particles by balancing the fall out rate
@@ -2007,7 +2011,12 @@ class Atmosphere():
                     raise ValueError("Missing fsed of " + cond)
             if mixed:
                 # add the mixed species fsed
-                self.fsed.append(fsed['mixed'])
+                if 'mixed' in fsed:
+                    self.fsed.append(fsed['mixed'])
+                # if no 'mixed' species fsed is given, use the first one
+                # Note: this value only matters for 'single_modal' opacities
+                else:
+                    self.fsed.append(fsed[next(iter(fsed))])
         self.fsed = np.asarray(self.fsed)  # we need to do math with this later
 
         # ==== Initialise working variable used later
