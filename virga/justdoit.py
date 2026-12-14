@@ -28,10 +28,10 @@ from .direct_mmr_solver import direct_solver
 ma = None
 mieai_loaded = False
 try:
-    # Mie Class is setup here since setup can take a while, while execution is
+    # Mie Class is set up here since setup can take a while, while execution is
     # much faster. This prevents reimport during itarative use of Virga
     from mienet import MieNet
-    # check if ai is available
+    # check if AI is available
     try:
         ma = MieNet(use_ai=True)
     # else use grid and core functionalities only
@@ -39,7 +39,7 @@ try:
         ma = MieNet(use_ai=False)
     mieai_loaded = True
 except ImportError:
-    pass
+    MieNet = None
 
 
 def compute(atmo, directory=None, as_dict=True, og_solver=True, direct_tol=1e-15,
@@ -135,7 +135,7 @@ def compute(atmo, directory=None, as_dict=True, og_solver=True, direct_tol=1e-15
 
     # Preparation of variables
     mmw = atmo.mmw  # mean molecular weight
-    mh = atmo.mh  # metalicity
+    mh = atmo.mh  # metallicity
     condensibles = atmo.condensibles  # name of cloud materials
     ngas = len(condensibles)  # number of cloud materials
     gas_mw = np.zeros(ngas)  # molecular weight of cloud materials
@@ -151,6 +151,7 @@ def compute(atmo, directory=None, as_dict=True, og_solver=True, direct_tol=1e-15
     qext, qscat, cos_qscat, wave_in = None, None, None, None  # default assignment
     radius, bin_min, bin_max, dr = None, None, None, None  # default assignment
     log_radii, nwave, rmax, rmin = None, None, None, None  # default assignment
+    nradii = None  # default assignment
     for i, igas in zip(range(ngas),condensibles):
 
         # Get gas properties including gas mean molecular weight, gas mixing ratio,
@@ -388,15 +389,25 @@ def calc_optics(nwave, qc, qt, rg, reff, ndz, radius, dr, bin_min, bin_max, qext
         Wavelength grid [micron]
     directory : str, optional
         Directory string that describes where refrind files are
-    quick_mix : bool, optional
-        Only used if mixed=True. If quick_mix=True, the opacities are calculated in the
-        Batch approximation (see Kiefer et al. 2024b)
     dist : str, optional
         Particle size distribution, either 'lognormal' (default) or 'gamma'
         (Christie et al. 2022, Appendix B)
-    gamma_A : float, optional
+    gamma_A : ndarray, optional
         Gamma distribution shape parameter A, derived from sig via the trigamma
         function. Only used when dist='gamma'. None for lognormal.
+    mixed : bool, optional
+        If true, cloud particles are assumed to mix together rather than form individual
+        particles
+    mixed_opacity_type : str, optional
+        Only used if atmo.mixed=True. Defines opacity calculation of mixed cloud
+        particles options are:
+         - 'multi_modal' or None: uses the size distribution of each material to calculate
+            the VMRs and number densities.
+         - 'single_modal': uses fsed['mixed'] to calculate the size distribution and
+            number densities of cloud particles (if fsed is a float, this is
+            similar to 'multi_modal')
+         - 'quick': assumes islands of material (see Kiefer et al. 2024b).
+            Opacity calculation are the same as for non-mixed particles.
     use_ai : bool, optional
         If true use AI functionalities of MieNet
     use_grid : bool, optional
@@ -544,15 +555,15 @@ def calc_optics(nwave, qc, qt, rg, reff, ndz, radius, dr, bin_min, bin_max, qext
                 # would not be considered by the number density, so we need to make the
                 # grid bigger to account for this portion of smaller particles
                 if rg[iz, igas] < rmin:
-                    warning0 = (f'Take caution in analyzing results. Particle sizes were '
-                                f'predicted by eddysed() that were smaller than the minimum '
+                    warning0 = ('Take caution in analyzing results. Particle sizes were '
+                                'predicted by eddysed() that were smaller than the minimum '
                                 f'radius in the .mieff file ({rmin} cm). The optics and '
-                                f'number densities for these particles will therefore not '
-                                f'be correct. This can be solved by recreating the .mieff '
-                                f'grids with a smaller r_min. The errors occurred at the '
-                                f'following pressure layers:')
+                                'number densities for these particles will therefore not '
+                                'be correct. This can be solved by recreating the .mieff '
+                                'grids with a smaller r_min. The errors occurred at the '
+                                'following pressure layers:')
                     warning+=(f'\nParticles of radius {0} cm were found (where rmin from the '
-                              f'mieff file is {1} cm) for gas {2} in the {3}th altitude layer'
+                              'mieff file is {1} cm) for gas {2} in the {3}th altitude layer'
                               ).format(str(rg[iz, igas]),str(rmin),str(igas),str(iz))
 
                 # ==== Radius distribution for different distributions
@@ -620,6 +631,7 @@ def calc_optics(nwave, qc, qt, rg, reff, ndz, radius, dr, bin_min, bin_max, qext
     # ===================================================================================
     # Soften edges to prevent sudden changes in cloud opacity
     # ===================================================================================
+    ibot = None  # default value
     for igas in range(ngas):
         for iz in range(nz-1, -1, -1):
             # if no clouds, nothing to do
@@ -1268,7 +1280,7 @@ def layer(gas_name,rho_p, t_layer, p_layer, t_top, t_bot, p_top, p_bot, kz, mixl
             qt_layer = qt_layer + qt_sub * dp_sub / gravity
             ndz_layer += ndz_sub
 
-            # calculate odp wher the radius of cloud particles isn't 0
+            # calculate odp where the radius of cloud particles isn't 0
             mask = reff_sub > 0.
             opd_layer[mask] = (opd_layer[mask] + 1.5 * qc_sub[mask] * dp_sub / gravity /
                                (rho_p_out[mask] * reff_sub[mask]))
@@ -1287,23 +1299,23 @@ def layer(gas_name,rho_p, t_layer, p_layer, t_top, t_bot, p_top, p_bot, kz, mixl
             # if difference in optical depth is small -> converged
             elif abs(1. - opd_test[i]/opd_layer[i]) <= 1e-2:
                 convergence_each[i] = True
-            # remeber optical depth for next run to compare to
+            # remember optical depth for next run to compare to
             else:
                 opd_test[i] = opd_layer[i]
-        # if only 1 itteration should be done, you are done!
+        # if only 1 iteration should be done, you are done!
         if nsub_max == 1:
             converge = True
         # remember optical depth of this layer to test next layer against
         elif nsub == 1:
             opd_test = opd_layer
-        # if you reached max itartions, you are done
+        # if you reached max itarations, you are done
         elif nsub >= nsub_max:
             converge = True
         # if all cloud particle materials converged, you are done
         elif convergence_each.all():
             converge = True
 
-        # increase number of sublayers for next loop
+        # increase number of sublayer for next loop
         nsub *= 2
 
     # ===================================================================================
@@ -1441,9 +1453,9 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
         condenstate mixing ratio (g/g)
     qt_layer : ndarray
         gas + condensate mixing ratio (g/g)
-    rg_layer : float
+    rg_layer : ndarray
         representative particle radius of condensate (cm)
-    reff_layer : float
+    reff_layer : ndarray
         droplet effective radius (second moment of size distrib, cm)
     ndz_layer : ndarray
         number column density of condensate (cm^-3)
@@ -1519,7 +1531,7 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
         # additional cloud properties of the layer
         else:
             qvs+= (q_below[i] - qvs) * (1-cfrac)
-            
+
             # if no cloud layer was found up until now, remember the altitude
             if isinstance(z_cld[i], type(None)):
                 z_cld[i] = z_bot
@@ -1655,18 +1667,18 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
                     if N_mon is not None:
                         if rhi > 1e10:
                             raise ValueError(
-                                f"Warning: Could not find a solution that allows "
+                                "Warning: Could not find a solution that allows "
                                 f"particles of this N_mon ({N_mon}) to balance w_convect "
                                 f"for {Df}.\nPlease try using a smaller value of N_mon, "
-                                f"or decrease Kzz."
+                                "or decrease Kzz."
                             )
                     else:
                         if rhi > 1e10:
                             raise ValueError(
-                                f"Warning: Could not find a solution that allows "
+                                "Warning: Could not find a solution that allows "
                                 f"particles of this r_mon ({r_mon} cm) to balance "
                                 f"w_convect for {Df}.\nPlease try using a larger value "
-                                f"of r_mon, or decrease Kzz."
+                                "of r_mon, or decrease Kzz."
                             )
                 else:
                     if rhi > 1e10:
@@ -1786,8 +1798,8 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
         elif dist == 'gamma':
 
             # find alpha for power law fit vf = w(r/rw)^alpha — same as lognormal
-            def pow_law(r, alpha):
-                return np.log(w_convect) + alpha * np.log(r / rw_layer_spheres)
+            def pow_law(r, alphai):
+                return np.log(w_convect) + alphai * np.log(r / rw_layer_spheres)
 
             find_root = True
             while find_root:
@@ -1799,7 +1811,7 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
                     )
                     find_root = False
                 except ValueError:
-                    rhi = rhi * 10
+                    rhi *= 10
                     if rhi > 1e10 :
                         raise ValueError(
                             "Warning: Could not find a physical solution for SPHERES ..."
@@ -1856,7 +1868,7 @@ def calc_qc(gas_name, supsat, cfrac, t_layer, p_layer, r_atmos, r_cloud, q_below
     return (qt_top, qc_layer, qt_layer, rg_layer, reff_layer, ndz_layer, z_cld,
             fsed_mid, rho_p)
 
-class Atmosphere():
+class Atmosphere:
     """ Atmospher class to handle the atmospheric structure during Virga runs """
     def __init__(self,condensibles, fsed=0.5, b=1, eps=1e-2, mh=1, mmw=2.2, sig=2.0,
                     param='const', verbose=False, supsat=0, condensation_fraction=1,
@@ -2388,7 +2400,7 @@ def calc_mie_db(gas_name, virga_dir, dir_out, optool_dir=None, rmin = 1e-8, rmax
     -------
     Q extinction, Q scattering,  asymmetry * Q scattering, radius grid (cm), wavelength grid (um)
 
-    The Q "efficiency factors" are = cross section / geometric cross section of particle
+    The Q "efficiency factors" are = cross-section / geometric cross-section of particle
     """
 
     if isinstance(gas_name, str):
@@ -2397,6 +2409,7 @@ def calc_mie_db(gas_name, virga_dir, dir_out, optool_dir=None, rmin = 1e-8, rmax
 
     # default assignments
     qext_all, qscat_all, cos_qscat_all = None, None, None
+    radius, bin_min, bin_max = None, None, None
 
     for i, _ in enumerate(gas_name):
         if aggregates is False:
@@ -2520,10 +2533,10 @@ def get_mie(gas, directory, aggregates=False, Df=None):
     Get pre-calculated radius-wavelength grid of optical properties, considering the
     particles as either spheres (gas_name.mieff) or aggregates
     (gas_name_aggregates_Df_XXXX.mieff), if aggregates=true and this aggregates file
-    has been created using calc_mie_db function).
+    has been created using calc_mie_db function.
     """
-
-    if aggregates is False: # load regular .mieff file of optical properties
+    df = None  # default value assignment
+    if not aggregates: # load regular .mieff file of optical properties
         df = pd.read_csv(
             os.path.join(directory,gas+".mieff"),
             names=['wave', 'qscat', 'qext', 'cos_qscat'], sep=r'\s+'
@@ -2567,7 +2580,7 @@ def get_mie(gas, directory, aggregates=False, Df=None):
     sub_array = df['wave'].values[:196]  # Extract the first 196 values
     is_ascending = np.all(np.diff(sub_array) >= 0) # check if going from short to long wavelength
 
-    if is_ascending is False:
+    if not is_ascending:
         flipped_wave = np.flip(df['wave'].values.reshape(nradii, -1, nwave), axis=2).flatten()
         flipped_qscat = np.flip(df['qscat'].values.reshape(nradii, -1, nwave), axis=2).flatten()
         flipped_qext = np.flip(df['qext'].values.reshape(nradii, -1, nwave), axis=2).flatten()
@@ -2623,7 +2636,7 @@ def get_refrind(igas, directory, aggregates=False):
     -------
     wavelength, real part, imaginary part
     """
-    if aggregates is False:  # use the VIRGA refractive index database file structure
+    if not aggregates:  # use the VIRGA refractive index database file structure
         filename = os.path.join(directory ,igas+".refrind")
          #put skiprows=1 in loadtxt to skip first line
         try:
@@ -2689,7 +2702,7 @@ def get_r_grid(r_min=1e-8, r_max=5.4239131e-2, n_radii=60, log_space=True):
         number of increments (note that each of these increments will be further
         divided into 6 sub-bins to smooth out any resonance features that occur due
         to specific particle sizes). Default is 60 to match databases in v0.0.
-    logspace : boolean
+    log_space : boolean
         Default = True. Spaces the radii logarithmically if True (tends to be the
         case in the clouds). Spaces them linearly if False.
 

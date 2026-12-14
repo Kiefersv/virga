@@ -76,7 +76,7 @@ def test_virtual_cloud_and_og_vfall():
     a = jdi.Atmosphere(['MnS'], fsed=1, mh=1, mmw=2.2)
     a.gravity(gravity=7.460, gravity_unit=u.Unit('m/(s**2)'))
     test = jdi.hot_jupiter()
-    test['temperature'] /= 100
+    test['temperature'] -= 900
     a.ptk(df=test)
     # calculate cloud profile
     all_out = jdi.compute(
@@ -88,9 +88,9 @@ def test_virtual_cloud_and_og_vfall():
         'single_scattering', 'asymmetry', 'opd_by_gas', 'mixing_length', 'altitude',
     ]
     expected_outputs = [
-        6.21733257330643e-05, 1320688.476214182, 4389808.9567320105,
-        0.16073295909273821, 9633.44498928589, 6579.989951588848, 1.0269292661864409,
-        34002365.89206266, 360627001.39000654
+        6.217327400268583e-05, 1344.5695547419423, 4469.186776941431, 1433134186.934291,
+        7823.587863922374, 4985.030248091429, 2160.1603813769943, 1029354064.2245449,
+        14673709274.245487
     ]
     for i, test in enumerate(tested_outputs):
         assert np.isclose(np.sum(all_out[test]), expected_outputs[i])
